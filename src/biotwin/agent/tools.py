@@ -56,7 +56,7 @@ class TwinService:
         self.cohort = Cohort.load(data)
         self.test = subject_split(self.cohort.names, seed)["test"]
         self.model = MinimalModel(CorrectionNet(32))
-        self.model.load_state_dict(torch.load(Path(ckpt_dir) / "hybrid.pt"))
+        self.model.load_state_dict(torch.load(Path(ckpt_dir) / "hybrid.pt", map_location="cpu"))
         self.model.eval()
         self.post = {}
         for n in self.test:

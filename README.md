@@ -86,8 +86,10 @@ regenerate everything from scratch:
 .venv/bin/python scripts/06_report.py
 ```
 
-Everything was run on a CPU (M2 Mac). The code picks CUDA, then MPS, then CPU; set
-`BIOTWIN_DEVICE` to override.
+Everything was run on a CPU (M2 Mac). Network training picks CUDA, then MPS, then CPU; set
+`BIOTWIN_DEVICE` to override (`BIOTWIN_DEVICE=cpu` to compare with the results here). The
+Laplace personalisation and the ensemble statistics stay on the CPU, and checkpoints are saved
+as CPU tensors. `scripts/05_ddp.py --backend nccl` uses one NVIDIA GPU per process (untested).
 
 ## Limitations
 
