@@ -29,12 +29,13 @@ cfg = {"seed": a.seed, "device": str(dev), "minutes_budget": a.minutes}
 
 
 def latency_ms(model, w, n=256):
-    b = {k: v[:n] for k, v in w.items()}
+    where = next(model.parameters()).device
+    b = {k: v[:n].to(where) for k, v in w.items()}
     with torch.no_grad():
         model.eval()
-        model(b)
+        model(b).cpu()  # .cpu() waits for a GPU to finish
         t = time.time()
-        model(b)
+        model(b).cpu()
     return 1000 * (time.time() - t) / n
 
 
@@ -57,13 +58,13 @@ if not a.skip_small:
     gen = set_seed(a.seed)
     ode = MinimalModel()
     ode, _ = fit(ode, subset(tr_small, torch.arange(len(tr_small["y"])) % 3 == 0), va, epochs=25, lr=0.03,
-                 bs=512, gen=gen, max_minutes=a.minutes / 2, patience=4, verbose=False)
+                 bs=512, gen=gen, device=dev, max_minutes=a.minutes / 2, patience=4, verbose=False)
     hyb = MinimalModel(CorrectionNet(32))
     hyb.log_theta.data.copy_(ode.log_theta.data)
     hyb, _ = fit(hyb, subset(tr_small, torch.arange(len(tr_small["y"])) % 3 == 0), va, epochs=25, lr=3e-3,
-                 bs=256, gen=gen, max_minutes=a.minutes / 2, patience=4, verbose=False)
-    evaluate_and_log("phase3", "hybrid_3patients", predict(hyb, te), S, {**cfg, "train_patients": small})
+                 bs=256, gen=gen, device=dev, max_minutes=a.minutes / 2, patience=4, verbose=False)
+    evaluate_and_log("phase3", "hybrid_3patients", predict(hyb, te, device=dev), S, {**cfg, "train_patients": small})
     gen = set_seed(a.seed)
     trf = build("transformer", d=64)
-    trf, _ = fit(trf, tr_small, va, epochs=30, lr=1e-3, bs=256, gen=gen, max_minutes=a.minutes, verbose=False)
-    evaluate_and_log("phase3", "transformer_3patients", predict(trf, te), S, {**cfg, "train_patients": small})
+    trf, _ = fit(trf, tr_small, va, epochs=30, lr=1e-3, bs=256, gen=gen, device=dev, max_minutes=a.minutes, verbose=False)
+    evaluate_and_log("phase3", "transformer_3patients", predict(trf, te, device=dev), S, {**cfg, "train_patients": small})

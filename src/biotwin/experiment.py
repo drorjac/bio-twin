@@ -34,8 +34,9 @@ def evaluate_and_log(phase, name, pred, sets, config, extra=None):
 
 
 def save_ckpt(model, name):
+    """Saves CPU tensors, so a model trained on a GPU also loads on a machine without one."""
     CKPT.mkdir(parents=True, exist_ok=True)
-    torch.save(model.state_dict(), CKPT / f"{name}.pt")
+    torch.save({k: v.cpu() for k, v in model.state_dict().items()}, CKPT / f"{name}.pt")
 
 
 def results_table(root="results", phases=("phase1", "phase2", "phase3")):

@@ -4,13 +4,15 @@ What this shows: the DDP mechanics (process group, rank-sharded data, gradient a
 logging/checkpointing) and that 2-process DDP with per-rank batch B/2 matches single-process
 training with batch B (same global batch -> same gradient up to float reduction order).
 What it does NOT show: real multi-GPU speedups. On one CPU, two processes share the same cores, so
-expect no speedup. On a CUDA box: backend="nccl", one process per GPU, same code otherwise.
+expect no speedup. On a machine with several NVIDIA GPUs: --backend nccl, one process per GPU
+(untested here).
 
 python scripts/05_ddp.py --world 2 --steps 60
 """
 import argparse
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -32,19 +34,21 @@ def batch_indices(n, step, seed):
 
 def worker(rank, world, steps, data, out, backend):
     os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT="29531")
-    os.environ.setdefault("GLOO_SOCKET_IFNAME", "lo0")
+    if sys.platform == "darwin":
+        os.environ.setdefault("GLOO_SOCKET_IFNAME", "lo0")
     dist.init_process_group(backend, rank=rank, world_size=world)
     torch.set_num_threads(max(1, torch.get_num_threads() // world))
+    dev = torch.device("cuda", rank) if backend == "nccl" else torch.device("cpu")
     torch.manual_seed(0)  # identical init on all ranks (DDP also broadcasts rank-0 weights)
     _, S = load(0, data)
     tr = S["train"]
-    model = DDP(build("transformer", d=64))
+    model = DDP(build("transformer", d=64).to(dev))
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
     losses, t0 = [], time.time()
     for step in range(steps):
         idx = batch_indices(len(tr["y"]), step, 0)
         idx = idx[rank::world]  # shard the global batch across ranks
-        b = {k: v[idx] for k, v in tr.items()}
+        b = {k: v[idx].to(dev) for k, v in tr.items()}
         model.eval()  # dropout off: otherwise ranks draw different masks and the runs are not comparable
         loss = ((model(b) - b["y"]) / 100).pow(2).mean()
         opt.zero_grad()
@@ -92,12 +96,15 @@ if __name__ == "__main__":
     ap.add_argument("--world", type=int, default=2)
     ap.add_argument("--steps", type=int, default=60)
     ap.add_argument("--data", default="data/cohort.npz")
+    ap.add_argument("--backend", choices=["gloo", "nccl"], default="gloo", help="gloo: CPU, nccl: NVIDIA GPUs")
     a = ap.parse_args()
+    if a.backend == "nccl" and torch.cuda.device_count() < a.world:
+        ap.error(f"nccl needs {a.world} NVIDIA GPUs, found {torch.cuda.device_count()}")
     Path("results/phase5").mkdir(parents=True, exist_ok=True)
     res = {}
     for w in [1, a.world]:
         f = f"results/phase5/ddp_world{w}.json"
-        mp.spawn(worker, args=(w, a.steps, a.data, f, "gloo"), nprocs=w, join=True)
+        mp.spawn(worker, args=(w, a.steps, a.data, f, a.backend), nprocs=w, join=True)
         res[w] = json.loads(Path(f).read_text())
         print(f"world={w}: final loss {res[w]['losses'][-1]:.5f}, {res[w]['sec']:.1f}s")
     l1, l2 = torch.tensor(res[1]["losses"]), torch.tensor(res[a.world]["losses"])

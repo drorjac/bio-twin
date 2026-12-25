@@ -47,7 +47,7 @@ def hybrid():
 
 
 hyb = hybrid()
-hyb.load_state_dict(torch.load(CKPT / "hybrid.pt"))
+hyb.load_state_dict(torch.load(CKPT / "hybrid.pt", map_location="cpu"))
 
 # ---- A: population + noise
 sig_pop = horizon_sigma(predict(hyb, va), va["y"])
@@ -62,14 +62,15 @@ for m in range(1, a.members):
     path = CKPT / f"hybrid_ens{m}.pt"
     net = hybrid()
     if path.exists():
-        net.load_state_dict(torch.load(path))
+        net.load_state_dict(torch.load(path, map_location="cpu"))
     else:
         g = set_seed(a.seed + 100 * m)
-        net.load_state_dict(torch.load(CKPT / "ode.pt"), strict=False)  # same physics init
+        net.load_state_dict(torch.load(CKPT / "ode.pt", map_location="cpu"), strict=False)  # same physics init
         net.correction = CorrectionNet(32)  # fresh random NN init with this seed
         print(f"training ensemble member {m}")
-        net, _ = fit(net, ode_tr, va, epochs=25, lr=3e-3, bs=256, gen=g, max_minutes=a.minutes, patience=4,
-                     verbose=False)
+        net, _ = fit(net, ode_tr, va, epochs=25, lr=3e-3, bs=256, gen=g, device=dev,
+                     max_minutes=a.minutes, patience=4, verbose=False)
+        net.to("cpu")  # the ensemble and the personalisation run on the CPU
         save_ckpt(net, f"hybrid_ens{m}")
     members.append(net)
 P_va = torch.stack([predict(n, va) for n in members])
@@ -84,7 +85,7 @@ evaluate_and_log("phase2", "hybrid_ensemble", P_te.mean(0), S, {**cfg, "members"
 fit_w, cal_w = S["test_fit"], S["test_cal"]
 out = {k: [] for k in ["map", "lap_samples", "plug_samples", "conf_lo", "conf_hi", "gru_ft", "y", "idx"]}
 gru = build("gru", d=64)
-gru.load_state_dict(torch.load(CKPT / "gru.pt"))
+gru.load_state_dict(torch.load(CKPT / "gru.pt", map_location="cpu"))
 param_report = {}
 for p in te["pid"].unique().tolist():
     name = str(cohort.names[p])
@@ -108,9 +109,9 @@ for p in te["pid"].unique().tolist():
     torch.save({"phi": phi, "cov": cov, "sigma_obs": sig_p}, CKPT / f"personal_{name.replace('#', '_')}.pt")
     # black-box personalisation: fine-tune all GRU weights on the same fit days
     g_ft = copy.deepcopy(gru)
-    g_ft, _ = fit(g_ft, subset(fit_w, fit_w["pid"] == p), cw, epochs=10, lr=3e-4, bs=128, gen=gen,
+    g_ft, _ = fit(g_ft, subset(fit_w, fit_w["pid"] == p), cw, epochs=10, lr=3e-4, bs=128, gen=gen, device=dev,
                   patience=3, verbose=False)
-    out["gru_ft"].append(predict(g_ft, ew))
+    out["gru_ft"].append(predict(g_ft, ew, device=dev))
     out["map"].append(mean_map)
     out["lap_samples"].append(lap)
     out["plug_samples"].append(plug)
